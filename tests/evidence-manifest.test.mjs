@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { canonicalJson, digestEvidence, makeEvidenceManifest, validateManifest } from "../lib/evidence.mjs";
 
 test("evidence manifest binds exact batch and provenance", () => {
-  const batch = { bridge_version: "0.1.0", collected_at: "2026-09-29T00:00:00.000Z", source: { owner: "o", repo: "r", head_sha: "abc123" }, entries: [] };
+  const batch = { bridge_version: "0.1.0", collected_at: "2026-09-29T00:00:00.000Z", source: { owner: "o", repo: "r", default_branch: "main", head_sha: "abc123" }, entries: [] };
   const decision = { state: "EVIDENCE_READY", reason: "ALL_CHECKS_PASSED" };
   const manifest = makeEvidenceManifest(batch, decision);
   assert.match(manifest.payload_hash, /^sha256:[0-9a-f]{64}$/);
@@ -31,7 +31,7 @@ test("unsupported values fail closed", () => {
 });
 
 test("legacy or tampered manifest versions are held", () => {
-  const batch = { bridge_version: "0.1.0", collected_at: "2026-09-29T00:00:00.000Z", source: { owner: "o", repo: "r" }, entries: [] };
+  const batch = { bridge_version: "0.1.0", collected_at: "2026-09-29T00:00:00.000Z", source: { owner: "o", repo: "r", default_branch: "main", head_sha: "abc123" }, entries: [] };
   const manifest = makeEvidenceManifest(batch, { state: "EVIDENCE_READY", reason: "ALL_CHECKS_PASSED" });
   assert.equal(validateManifest({ ...manifest, evidence_version: "1.0.0" }, batch).reason, "UNSUPPORTED_EVIDENCE_VERSION");
 });
