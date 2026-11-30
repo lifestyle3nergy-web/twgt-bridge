@@ -37,9 +37,15 @@ jobs:
           jq -e '
             .path == ".github/workflows/harvest.yml" and
             .head_branch == "main" and
+            .head_sha != null and
+            .run_attempt >= 1 and
             .status == "completed" and
             .conclusion == "success"
           ' run.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts" > artifacts.json
+          jq -e --arg name "twgt-bridge-evidence-$SOURCE_RUN_ID" '
+            [.artifacts[] | select(.name == $name and .expired == false and .digest != null)] | length == 1
+          ' artifacts.json >/dev/null
 
       - name: Checkout main
         uses: actions/checkout@v4
@@ -104,6 +110,32 @@ jobs:
             echo "No evidence files to publish"
             exit 1
           }
+          # Preserve run identity, source commit, artifact digest, and per-file
+          # hashes beside the published payload. This is provenance metadata,
+          # not a verification or admission decision.
+          find "published/$SOURCE_RUN_ID" -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum > "published/$SOURCE_RUN_ID/file-hashes.sha256"
+          jq --arg artifact_name "twgt-bridge-evidence-$SOURCE_RUN_ID" '
+            {
+              provenance_version: "1.0.0",
+              source_run: {
+                id: .id,
+                run_number: .run_number,
+                run_attempt: .run_attempt,
+                workflow_path: .path,
+                event: .event,
+                head_branch: .head_branch,
+                head_sha: .head_sha,
+                html_url: .html_url,
+                created_at: .created_at,
+                updated_at: .updated_at
+              },
+              artifact_name: $artifact_name
+            }
+          ' run.json > "published/$SOURCE_RUN_ID/workflow-provenance.json"
+          jq --arg name "twgt-bridge-evidence-$SOURCE_RUN_ID" '
+            .artifacts[] | select(.name == $name)
+            | {artifact_id: .id, name: .name, digest: .digest, size_in_bytes: .size_in_bytes, created_at: .created_at, expires_at: .expires_at}
+          ' artifacts.json > "published/$SOURCE_RUN_ID/artifact-provenance.json"
           git config user.name "twgt-evidence-publisher"
           git config user.email "twgt-evidence-publisher@users.noreply.github.com"
           git commit -m "evidence: publish reviewed harvest artifact $SOURCE_RUN_ID"
