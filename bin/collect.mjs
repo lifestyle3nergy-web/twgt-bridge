@@ -51,6 +51,7 @@ async function step(name, fn) {
     const record = await fn();
     batch.entries.push({ name, ok: true, record });
     console.log(`[ OK ] ${name}`);
+    return record;
   } catch (e) {
     if (e instanceof CollectorError) {
       apiError = e;
@@ -62,7 +63,16 @@ async function step(name, fn) {
   }
 }
 
-await step("repo-meta", () => collectRepoMeta(client, owner, repo));
+const repoMeta = await step("repo-meta", () => collectRepoMeta(client, owner, repo));
+if (repoMeta?.source?.head_sha) {
+  batch.source = {
+    ...batch.source,
+    default_branch: repoMeta.source.default_branch,
+    head_sha: repoMeta.source.head_sha,
+  };
+} else {
+  apiError ||= new CollectorError("MISSING_SOURCE_SHA", "Default-branch commit SHA could not be established");
+}
 await step("pulls", () => collectPulls(client, owner, repo));
 await step("workflow-runs", () => collectWorkflowRuns(client, owner, repo));
 

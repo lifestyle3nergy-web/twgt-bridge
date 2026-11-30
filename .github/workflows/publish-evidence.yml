@@ -1,0 +1,143 @@
+name: publish-evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Successful harvest workflow run ID containing the evidence artifact"
+        required: true
+        type: string
+
+# This credential is scoped to this repository and exists only in this
+# separately dispatched workflow. The collector never receives it.
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-evidence-${{ inputs.source_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish evidence for human review
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate source harvest run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || {
+            echo "source_run_id must contain decimal digits only"
+            exit 1
+          }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > run.json
+          jq -e '
+            .path == ".github/workflows/harvest.yml" and
+            .head_branch == "main" and
+            .head_sha != null and
+            .run_attempt >= 1 and
+            .status == "completed" and
+            .conclusion == "success"
+          ' run.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts" > artifacts.json
+          jq -e --arg name "twgt-bridge-evidence-$SOURCE_RUN_ID" '
+            [.artifacts[] | select(.name == $name and .expired == false and .digest != null)] | length == 1
+          ' artifacts.json >/dev/null
+
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Download harvest artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: twgt-bridge-evidence-${{ inputs.source_run_id }}
+          path: evidence-input
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate evidence state and manifest
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readdirSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { validateManifest } from "./lib/evidence.mjs";
+
+          const root = "evidence-input";
+          const files = readdirSync(root).filter((name) => name.endsWith(".json")).sort();
+          if (files.length === 0) throw new Error("No JSON evidence records found");
+          for (const name of files) {
+            const record = JSON.parse(readFileSync(join(root, name), "utf8"));
+            if (record?.decision?.state !== "EVIDENCE_READY") {
+              throw new Error(`${name}: evidence state is not EVIDENCE_READY`);
+            }
+            const checked = validateManifest(record.manifest, record.batch, record.decision);
+            if (checked.state !== "VALIDATED") {
+              throw new Error(`${name}: manifest validation failed: ${checked.reason}`);
+            }
+            if (!record.batch?.source?.owner || !record.batch?.source?.repo) {
+              throw new Error(`${name}: source repository identity is missing`);
+            }
+          }
+          console.log(`Validated ${files.length} evidence record(s) from harvest run ${process.env.SOURCE_RUN_ID}`);
+          NODE
+
+      - name: Publish to a new review branch
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          BRANCH="evidence/manual/$SOURCE_RUN_ID"
+          git switch -c "$BRANCH"
+          mkdir -p "published/$SOURCE_RUN_ID"
+          cp -a evidence-input/. "published/$SOURCE_RUN_ID/"
+          git add "published/$SOURCE_RUN_ID"
+          git diff --cached --quiet && {
+            echo "No evidence files to publish"
+            exit 1
+          }
+          # Preserve run identity, source commit, artifact digest, and per-file
+          # hashes beside the published payload. This is provenance metadata,
+          # not a verification or admission decision.
+          find "published/$SOURCE_RUN_ID" -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum > "published/$SOURCE_RUN_ID/file-hashes.sha256"
+          jq --arg artifact_name "twgt-bridge-evidence-$SOURCE_RUN_ID" '
+            {
+              provenance_version: "1.0.0",
+              source_run: {
+                id: .id,
+                run_number: .run_number,
+                run_attempt: .run_attempt,
+                workflow_path: .path,
+                event: .event,
+                head_branch: .head_branch,
+                head_sha: .head_sha,
+                html_url: .html_url,
+                created_at: .created_at,
+                updated_at: .updated_at
+              },
+              artifact_name: $artifact_name
+            }
+          ' run.json > "published/$SOURCE_RUN_ID/workflow-provenance.json"
+          jq --arg name "twgt-bridge-evidence-$SOURCE_RUN_ID" '
+            .artifacts[] | select(.name == $name)
+            | {artifact_id: .id, name: .name, digest: .digest, size_in_bytes: .size_in_bytes, created_at: .created_at, expires_at: .expires_at}
+          ' artifacts.json > "published/$SOURCE_RUN_ID/artifact-provenance.json"
+          git config user.name "twgt-evidence-publisher"
+          git config user.email "twgt-evidence-publisher@users.noreply.github.com"
+          git commit -m "evidence: publish reviewed harvest artifact $SOURCE_RUN_ID"
+          # No force push, no fallback ref, and no PR creation.
+          git push origin "$BRANCH"
