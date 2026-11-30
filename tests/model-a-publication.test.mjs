@@ -25,10 +25,17 @@ test("publisher is human-triggered and validates the originating harvest", () =>
   assert.match(workflow, /\.github\/workflows\/harvest\.yml/);
   assert.match(workflow, /\.head_branch == "main"/);
   assert.match(workflow, /\.conclusion == "success"/);
+  assert.match(workflow, /\.head_sha != null/);
+  assert.match(workflow, /run_attempt >= 1/);
+  assert.match(workflow, /actions\/runs\/\$SOURCE_RUN_ID\/artifacts/);
+  assert.match(workflow, /\.digest != null/);
   assert.match(workflow, /decision\?\.state !== "EVIDENCE_READY"/);
   assert.match(workflow, /validateManifest\(record\.manifest, record\.batch\)/);
   assert.match(workflow, /evidence\/manual\//);
   assert.match(workflow, /git push origin "\$BRANCH"/);
+  assert.match(workflow, /workflow-provenance\.json/);
+  assert.match(workflow, /artifact-provenance\.json/);
+  assert.match(workflow, /file-hashes\.sha256/);
   assert.doesNotMatch(workflow, /git push --force|git push -f|gh pr create|pulls\/.*merge|ADMITTED/);
 });
 
