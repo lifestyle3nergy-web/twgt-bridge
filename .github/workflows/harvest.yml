@@ -2,12 +2,13 @@ name: harvest
 
 on:
   schedule:
-    # Every 6 hours. Adjust as the harvest becomes trusted.
     - cron: '0 */6 * * *'
   workflow_dispatch:
 
+# The collector receives only READ_TOKEN. The workflow token is read-only.
+# Evidence leaves the runner only as a short-lived Actions artifact.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: harvest
@@ -23,13 +24,15 @@ jobs:
         with:
           ref: main
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Collect read-only evidence
+        id: collect
         env:
           GITHUB_TOKEN: ${{ secrets.READ_TOKEN }}
         run: |
@@ -41,21 +44,13 @@ jobs:
         run: |
           node bin/verify-all.mjs pins
 
-      - name: Publish evidence to evidence/auto
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          BRANCH=evidence/auto
-          git config user.name "twgt-bridge-bot"
-          git config user.email "twgt-bridge-bot@users.noreply.github.com"
-
-          # Commit the collected evidence on a scratch branch. Never on main.
-          git checkout -B "$BRANCH"
-          git add -f evidence/
-          if git diff --cached --quiet; then
-            echo "no new evidence"
-            exit 0
-          fi
-          git commit -m "evidence: scheduled harvest $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git push origin "$BRANCH"
+      # Upload even when collection/verification fails, so HELD evidence and
+      # diagnostics remain inspectable. Publication is a separate human action.
+      - name: Upload evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twgt-bridge-evidence-${{ github.run_id }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
