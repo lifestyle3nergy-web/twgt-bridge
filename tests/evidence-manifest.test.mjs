@@ -7,11 +7,12 @@ test("evidence manifest binds exact batch and provenance", () => {
   const decision = { state: "EVIDENCE_READY", reason: "ALL_CHECKS_PASSED" };
   const manifest = makeEvidenceManifest(batch, decision);
   assert.match(manifest.payload_hash, /^sha256:[0-9a-f]{64}$/);
-  assert.equal(validateManifest(manifest, batch).state, "VALIDATED");
-  assert.equal(validateManifest(manifest, { ...batch, source: { ...batch.source, head_sha: "rewritten" } }).reason, "EVIDENCE_HASH_MISMATCH");
-  assert.equal(validateManifest({ ...manifest, source: { owner: "other", repo: "r", head_sha: "abc123" } }, batch).reason, "SOURCE_PROVENANCE_MISMATCH");
+  assert.equal(validateManifest(manifest, batch, decision).state, "VALIDATED");
+  assert.equal(validateManifest({ ...manifest, decision: { state: "HELD", reason: "ALTERED" } }, batch, decision).reason, "DECISION_PROVENANCE_MISMATCH");
+  assert.equal(validateManifest(manifest, { ...batch, source: { ...batch.source, head_sha: "rewritten" } }, decision).reason, "EVIDENCE_HASH_MISMATCH");
+  assert.equal(validateManifest({ ...manifest, source: { owner: "other", repo: "r", default_branch: "main", head_sha: "abc123" } }, batch, decision).reason, "SOURCE_PROVENANCE_MISMATCH");
   const tampered = { ...batch, entries: [{ name: "tampered" }] };
-  assert.equal(validateManifest(manifest, tampered).state, "HELD");
+  assert.equal(validateManifest(manifest, tampered, decision).state, "HELD");
 });
 
 test("canonical serialization is stable across object key insertion order", () => {
@@ -33,5 +34,5 @@ test("unsupported values fail closed", () => {
 test("legacy or tampered manifest versions are held", () => {
   const batch = { bridge_version: "0.1.0", collected_at: "2026-09-29T00:00:00.000Z", source: { owner: "o", repo: "r", default_branch: "main", head_sha: "abc123" }, entries: [] };
   const manifest = makeEvidenceManifest(batch, { state: "EVIDENCE_READY", reason: "ALL_CHECKS_PASSED" });
-  assert.equal(validateManifest({ ...manifest, evidence_version: "1.0.0" }, batch).reason, "UNSUPPORTED_EVIDENCE_VERSION");
+  assert.equal(validateManifest({ ...manifest, evidence_version: "1.0.0" }, batch, { state: "EVIDENCE_READY", reason: "ALL_CHECKS_PASSED" }).reason, "UNSUPPORTED_EVIDENCE_VERSION");
 });
