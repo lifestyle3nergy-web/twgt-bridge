@@ -85,7 +85,7 @@ jobs:
             if (record?.decision?.state !== "EVIDENCE_READY") {
               throw new Error(`${name}: evidence state is not EVIDENCE_READY`);
             }
-            const checked = validateManifest(record.manifest, record.batch);
+            const checked = validateManifest(record.manifest, record.batch, record.decision);
             if (checked.state !== "VALIDATED") {
               throw new Error(`${name}: manifest validation failed: ${checked.reason}`);
             }
