@@ -1,41 +1,60 @@
-# Publication doctrine — OPEN DECISION
+# Publication doctrine — Model A selected
 
-**Status: OPEN — human decision required before merge.**
+**Status: AUTHORIZED DESIGN — implementation submitted for human review.**
 
-`README.md` and `AGENTS.md` currently describe incompatible models of what the bridge is permitted to do. This document names the contradiction. It does not resolve it.
+## Human authorization
 
-## Contradiction
+- **Decision:** Model A — strict read-only collector with a separate human-triggered publication workflow.
+- **Authorized by:** User instruction in the ChatGPT conversation.
+- **Date:** 2026-12-01.
+- **Scope:** `twgt-bridge` repository only.
+- **Not authorized:** merge, approval, admission, changes to source repositories, credential expansion, or policy bypass.
 
-| Claim | README says | AGENTS.md says |
-|---|---|---|
-| Uses a token with write scope | "Never uses a token with write scope" | "`contents: write` only so that the built-in `GITHUB_TOKEN` can push to `evidence/auto` within this repo" |
-| Auto-commits evidence | "Never commits evidence automatically" | "publishes the resulting evidence to the branch `evidence/auto`" |
-| Evidence destination | "local artifact until a human commits it via a reviewed PR" | scheduled auto-publish to `evidence/auto` |
+## Model A
 
-## Model A — read-only collector (README's model)
+- The scheduled collector uses `READ_TOKEN` with read-only permissions.
+- The harvest workflow token is limited to `contents: read`.
+- Checkout credential persistence is disabled.
+- The collector uses GET requests only.
+- Evidence is uploaded as a GitHub Actions artifact with finite retention.
+- A separate `workflow_dispatch` workflow accepts a harvest run ID, verifies the originating workflow and successful result, downloads the artifact, checks `EVIDENCE_READY` and manifest integrity, and commits the evidence to a new `evidence/manual/<run-id>` branch in this repository only.
+- A human reviews the evidence branch and decides whether to open a PR.
+- The publication workflow does not open, approve, or merge a PR.
 
-- Bridge uses `READ_TOKEN` only.
-- Evidence uploaded as workflow artifact; publication via separate human-triggered workflow.
-- `contents: write` removed from `harvest.yml`.
+## Authority separation
 
-**Cost:** requires a new publish workflow. **Benefit:** preserves README's stated rationale ("a collector that can also write cannot prove that its reads are trustworthy").
+| Capability | Collector | Human-triggered publisher | Human authority |
+|---|---:|---:|---:|
+| Read source repository evidence | Yes | No | As separately authorized |
+| Produce `EVIDENCE_READY` or `HELD` | Yes | No | Reviews result |
+| Upload temporary workflow artifact | Yes | No | May inspect |
+| Commit artifact to bridge evidence branch | No | Yes, after dispatch | May dispatch |
+| Open or approve PR | No | No | Yes |
+| Merge | No | No | Yes, under repository policy |
+| Grant admission | No | No | Yes, under governance policy |
 
-## Model B — scoped publisher (AGENTS.md's model)
+## Failure behaviour
 
-- Bridge collects with `READ_TOKEN`, publishes with repository-scoped `GITHUB_TOKEN`.
-- Writes constrained to `evidence/auto` only.
-- Publication automatic on schedule.
+- Missing, expired, inaccessible, malformed, or unsuccessful source run: publication stops.
+- Missing artifact: publication stops.
+- Any evidence decision other than `EVIDENCE_READY`: publication stops.
+- Manifest mismatch: publication stops.
+- Branch collision or push rejection: publication stops; no force push or overwrite is permitted.
+- No failure path is allowed to fall back to `main`, an existing evidence branch, or a source repository.
 
-**Cost:** requires CODEOWNERS on `evidence/auto`, honest README. **Benefit:** no extra workflow.
+## Compatibility and migration
 
-## Decision
+This changes the evidence transport from automatic scheduled branch publication to a finite-retention Actions artifact followed by a manually dispatched publication step. Consumers must not assume `evidence/auto` is refreshed. Historical evidence branches and records are preserved; this change does not delete or rewrite them.
 
-- [ ] **Model A** — remove auto-publish; publish step becomes human-triggered
-- [ ] **Model B** — keep auto-publish; update README to match AGENTS.md
-- [ ] **Defer** — freeze current workflow as-is pending further review
+## Human review checklist
 
-**Authorized by:** _______________ **Date:** _______________
+- Confirm source run ID and originating harvest workflow.
+- Confirm source run is successful and on `main`.
+- Inspect artifact timestamp, source SHAs, decision and manifest.
+- Review the new `evidence/manual/<run-id>` branch.
+- Open a PR only if appropriate.
+- Evaluate the evidence independently before any admission decision.
 
-## Consequence of merge without decision
+## Decision record
 
-Until this decision exists, PR #18 is the only bridge change that is safe to merge — it fixes two defects without choosing between models.
+Model A was explicitly selected by the user on 2026-12-01. This document records that authorization; it does not authorize a merge or an admission decision.
