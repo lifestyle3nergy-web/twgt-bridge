@@ -1,46 +1,65 @@
 # twgt-bridge
 
-**Read-only evidence collector. This repository writes nothing to any other repository. It has no merge authority. It runs on read-only credentials.**
+**Read-only evidence collector. The scheduled collector performs no GitHub writes. It has no merge or admission authority.**
 
-The bridge is a governed collector for TWGT. It retrieves repository metadata, files, pull request metadata, commit metadata, and workflow run metadata from GitHub, and writes signed-by-SHA evidence records to a local directory. It does not create branches, does not commit to other repositories, does not open pull requests, and does not merge anything. There is no `file.put`. There is no `pr.merge`. Those capabilities are a separate, reviewed change with their own threat model, and they do not belong in a read-only collector.
+The bridge retrieves repository metadata, refs, trees, pull-request metadata, commit metadata, workflow metadata and pinned-file evidence. It writes evidence files only to the runner's temporary workspace during collection, then uploads them as a short-lived GitHub Actions artifact.
+
+The scheduled `harvest` workflow uses a read-only `READ_TOKEN`, declares `contents: read`, disables checkout credential persistence, and does not create branches, commits, pull requests, comments or merges.
 
 ## Why read-only first
 
-A collector that can also write cannot prove that its reads are trustworthy, because it may have modified the thing it was reading. A collector that can only read is verifiable: the entire codebase can be audited in one sitting, and any future addition of a write capability becomes a visible violation of this document rather than a quiet expansion.
+A collector that can also write cannot prove that its reads are trustworthy, because it may have modified the thing it was reading. The collector is therefore isolated from publication authority. Its only remote API operations are GET requests.
 
 ## What it collects
 
 - Repository metadata (owner, name, default branch, visibility)
 - Current HEAD SHA of the default branch
-- The full recursive tree of the HEAD commit
-- Pull request metadata (state, number, head SHA, base ref)
+- The recursive tree of the HEAD commit
+- Pull-request metadata (state, number, head SHA, base ref)
 - Workflow run metadata (status, conclusion, event, head SHA, timestamps)
-- Commit metadata for a given ref
+- Commit metadata and pinned-file integrity results
 
-## What it never does
+## Evidence lifecycle
 
-- Never writes to any repository other than its own evidence directory
-- Never uses a token with write scope
-- Never commits evidence automatically — evidence is a local artifact until a human commits it via a reviewed PR
-- Never schedules itself to run with elevated permissions
+1. `harvest` collects and validates evidence using read-only credentials.
+2. The workflow uploads `evidence/` as an Actions artifact, including HELD evidence when collection or pin verification fails.
+3. A human with workflow-dispatch permission may run `publish-evidence` and provide the successful harvest run ID.
+4. The publication workflow verifies the source run and artifact, requires `EVIDENCE_READY`, checks the manifest hash, and commits the artifact to a new `evidence/manual/<run-id>` branch in this repository only.
+5. A human reviews the branch and, if appropriate, opens a pull request. The workflow does not open or approve a PR.
+6. Human authorization and admission occur outside the bridge in the consuming governance authority.
+
+Publication is not admission. `EVIDENCE_READY` means only that the bridge's configured evidence checks completed successfully.
+
+## Credentials and permissions
+
+The collector's `READ_TOKEN` must be fine-grained and read-only for the repositories it needs to inspect: Contents read, Pull requests read, Actions read, and Metadata read as applicable. Do not grant write scopes.
+
+The separate human-triggered publisher receives a workflow-scoped `GITHUB_TOKEN` with `actions: read` and `contents: write` in this repository only. That credential is not passed to the collector and is not used against source repositories. Do not add credentials to files, logs, artifacts, or chat.
+
+## What the bridge never does
+
+- Writes to any source repository
+- Gives the collector a write-scoped credential
+- Automatically publishes evidence on a schedule
+- Writes to `main`
+- Opens, comments on, approves, or merges pull requests
+- Grants authorization or admission
+- Changes repository permissions, rulesets, settings, or secrets
 
 ## Evidence format
 
-Every evidence record is a JSON file containing:
+Every evidence record includes:
 
-- `bridge_version` — the version of this collector that produced the record
+- `bridge_version` — collector version
 - `collected_at` — ISO 8601 UTC timestamp
-- `source` — the repository and ref the record was derived from, including the exact SHA
-- `payload` — the retrieved data
+- `source` — repository and ref information, including exact SHAs where collected
+- `payload` — retrieved data
 
-## Running
-
-
-The token must have `Contents: read`, `Pull requests: read`, and `Actions: read`. It must not have any write scope.
+The manifest binds the batch with a SHA-256 digest. A digest proves byte-level integrity of the collected payload; it does not prove that the source claim is true or that a human has admitted it.
 
 ## Tests
 
-Four fail-closed tests. Each asserts that a specific failure condition produces `HELD`, not `PASS`.
+The CI workflow executes the fail-closed unit and contract tests, including the Model A workflow-boundary tests and the no-admission-state tests.
 
 ## License
 
@@ -50,12 +69,4 @@ MIT — see `LICENSE`.
 
 This repository produces evidence. It does not admit.
 
-The bridge collects, normalizes, and verifies. When every check passes, it
-returns `EVIDENCE_READY`. When any check fails, it returns `HELD`. It does
-not return `ADMITTED`, and it does not decide whether the underlying change
-should be accepted. Admission is a human act performed by the consuming
-repository's review authority.
-
-The rule applies to code, tests, and documentation. A future change that
-reintroduces an admission state into `lib/` or `bin/` will fail
-`tests/no-admission-state.test.mjs`.
+The bridge returns `EVIDENCE_READY` or `HELD`. It never returns `ADMITTED`, never decides whether the underlying change should be accepted, and never substitutes automation for human review.
